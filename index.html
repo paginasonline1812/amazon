@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>colapso</title>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{height:100%;background:#000;overflow:hidden;
+    font-family:ui-monospace,Menlo,monospace;color:#0f0;
+    -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+  #cv{position:fixed;inset:0;width:100%;height:100%;display:block}
+  #hud{position:fixed;top:0;left:0;right:0;padding:12px 14px;font-size:11px;line-height:1.6;
+    background:linear-gradient(#000d,#0000);z-index:5;pointer-events:none;text-shadow:0 0 6px #0f0}
+  #hud b{color:#fff}
+  #go{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:6;
+    padding:24px 44px;font:700 21px/1 ui-monospace,monospace;letter-spacing:3px;
+    color:#000;background:#0f0;border:0;border-radius:4px;box-shadow:0 0 50px #0f0a;cursor:pointer}
+  #go:active{transform:translate(-50%,-50%) scale(.94)}
+  .hide{display:none!important}
+  #warn{position:fixed;bottom:14px;left:0;right:0;text-align:center;font-size:10px;color:#0a0;z-index:5}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="hud">
+  <div>ESTADO: <b id="st">en espera</b></div>
+  <div>CORES: <b id="cores">-</b> &nbsp; RAM: <b id="ram">0 MB</b></div>
+  <div>FPS: <b id="fps">-</b> &nbsp; TIEMPO: <b id="t">0 s</b></div>
+</div>
+<button id="go">INICIAR</button>
+<div id="warn">al iniciar el telefono se va a poner lento. es normal.</div>
+<script>
+(function(){
+  var cv=document.getElementById('cv'), ctx=cv.getContext('2d',{alpha:false});
+  var st=document.getElementById('st'), coresEl=document.getElementById('cores'),
+      ramEl=document.getElementById('ram'), fpsEl=document.getElementById('fps'),
+      tEl=document.getElementById('t'), go=document.getElementById('go'),
+      warn=document.getElementById('warn');
+
+  var running=false, frames=0, t0=0, hog=[], workers=[], mb=0, chunk=8, raf=null;
+  var cores=Math.max(2, navigator.hardwareConcurrency||4);
+  coresEl.textContent=cores;
+
+  function sizeCanvas(){
+    var dpr=Math.min(window.devicePixelRatio||1, 2);
+    cv.width=Math.floor(innerWidth*dpr);
+    cv.height=Math.floor(innerHeight*dpr);
+  }
+  sizeCanvas();
+  addEventListener('resize', sizeCanvas);
+
+  var wSrc="var x=0;onmessage=function(e){if(e.data==='go'){for(;;){x=Math.sqrt(Math.random())*Math.sin(x+Math.random()*6.283)+Math.cos(x);}}};";
+  function spawnWorkers(n){
+    var url=URL.createObjectURL(new Blob([wSrc],{type:'text/javascript'}));
+    for(var i=0;i<n;i++){ var w=new Worker(url); w.postMessage('go'); workers.push(w); }
+  }
+
+  function allocChunk(){
+    try{
+      var a=new Uint8Array(chunk*1024*1024);
+      for(var i=0;i<a.length;i+=4096) a[i]=1;
+      hog.push(a); mb+=chunk;
+      ramEl.textContent=Math.round(mb)+' MB';
+      chunk=Math.min(Math.round(chunk*1.15)+2, 220);
+    }catch(e){ if(chunk>4) chunk=Math.max(2, chunk>>1); }
+  }
+
+  function churn(){
+    var a=new Array(400000);
+    for(var i=0;i<a.length;i++) a[i]={v:Math.random(), s:'x'+i};
+    return a;
+  }
+
+  var last=performance.now();
+  function draw(now){
+    if(!running) return;
+    frames++;
+    var w=cv.width, h=cv.height;
+    ctx.globalCompositeOperation='source-over';
+    ctx.fillStyle='#000'; ctx.fillRect(0,0,w,h);
+    ctx.globalCompositeOperation='lighter';
+    ctx.filter='blur(10px)';
+    for(var i=0;i<36;i++){
+      ctx.fillStyle='hsl('+((now/8+i*13)%360)+' 95% 55%)';
+      ctx.beginPath();
+      ctx.arc(Math.random()*w, Math.random()*h, 80+Math.random()*260, 0, 6.2832);
+      ctx.fill();
+    }
+    ctx.filter='none';
+    ctx.shadowBlur=24; ctx.shadowColor='#0f0';
+    for(var j=0;j<120;j++){
+      ctx.fillStyle='hsl('+((j*7+now/20)%360)+' 90% 60%)';
+      ctx.fillRect(Math.random()*w, Math.random()*h, 12, 12);
+    }
+    ctx.shadowBlur=0; ctx.globalCompositeOperation='source-over';
+    if(now-last>500){ fpsEl.textContent=Math.round(frames/((now-t0)/1000)); }
+    raf=requestAnimationFrame(draw);
+  }
+
+  go.addEventListener('click', function(){
+    go.classList.add('hide');
+    warn.textContent='dejalo prendido. no toques nada.';
+    running=true; t0=performance.now(); st.textContent='calentando';
+    sizeCanvas();
+    raf=requestAnimationFrame(draw);
+    try{ if(navigator.wakeLock) navigator.wakeLock.request('screen').catch(function(){}); }catch(e){}
+    spawnWorkers(cores);
+    setInterval(allocChunk, 400);
+    setInterval(churn, 700);
+    setTimeout(function(){ st.textContent='saturando'; chunk=Math.max(chunk,32); spawnWorkers(cores); }, 4000);
+    setTimeout(function(){ st.textContent='colapso'; chunk=Math.max(chunk,120); spawnWorkers(cores*2); }, 12000);
+    setTimeout(function(){ st.textContent='fusion'; spawnWorkers(cores*2); }, 22000);
+    setInterval(function(){ tEl.textContent=Math.round((performance.now()-t0)/1000)+' s'; }, 1000);
+  });
+})();
+</script>
+</body>
+</html>
